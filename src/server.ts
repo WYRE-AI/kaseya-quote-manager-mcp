@@ -3,7 +3,7 @@ import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprot
 import { getNavigationTools, DOMAINS } from './domains/navigation.js';
 import { getDomainHandler } from './domains/index.js';
 import { getCredentials } from './utils/client.js';
-import { withRateLimitRetry } from './utils/rate-limit.js';
+import { withRateLimitRetry, toolErrorResult } from './utils/rate-limit.js';
 import { logger } from './utils/logger.js';
 import type { DomainName } from './utils/types.js';
 import { registerPromptHandlers } from './prompts.js';
@@ -98,10 +98,8 @@ export function createServer(): Server {
             handler.handleCall(name, (args || {}) as Record<string, unknown>, extra));
         } catch (error) {
           logger.error('Tool call failed', { tool: name, error: (error as Error).message });
-          return {
-            content: [{ type: 'text' as const, text: formatToolError(error) }],
-            isError: true,
-          };
+          // The vendor-status text, plus retry_after_seconds when a 429 gave up.
+          return toolErrorResult(error, formatToolError(error));
         }
       }
     }
