@@ -6,6 +6,8 @@ import {
   KqmRateLimitedError,
   MAX_TOTAL_WAIT_MS,
   toolErrorResult,
+  runWithRetryBudget,
+  withRequestRetry,
 } from '../utils/rate-limit.js';
 
 function recorder() {
@@ -191,5 +193,67 @@ describe('toolErrorResult', () => {
       isError: true,
     });
     expect('structuredContent' in result).toBe(false);
+  });
+});
+
+describe('per-call retry budget', () => {
+  it('shares the 20 s total wait across all requests in one tool call', async () => {
+    const r = recorder();
+    const err = await runWithRetryBudget(async () => {
+      // First request: waits 9 s, then succeeds.
+      const first = vi.fn().mockRejectedValueOnce(rateLimited(9)).mockResolvedValueOnce('ok');
+      await withRateLimitRetry(first, r);
+      // Second request: 9 s more fits (18 s), a further 9 s would pass 20 s.
+      const second = vi.fn().mockRejectedValue(rateLimited(9));
+      return withRateLimitRetry(second, r).catch((e: unknown) => e);
+    });
+    expect(err).toBeInstanceOf(KqmRateLimitedError);
+    expect(r.waits).toEqual([9000, 9000]);
+  });
+
+  it('gives each tool call its own budget', async () => {
+    const r = recorder();
+    for (let call = 0; call < 2; call++) {
+      await runWithRetryBudget(() =>
+        withRateLimitRetry(vi.fn().mockRejectedValueOnce(rateLimited(9)).mockResolvedValueOnce('ok'), r));
+    }
+    expect(r.waits).toEqual([9000, 9000]);
+  });
+});
+
+describe('withRequestRetry', () => {
+  it('retries the failed request only, through the same client', async () => {
+    const r = recorder();
+    const raw = {
+      quotes: { get: vi.fn().mockResolvedValue({ id: 1 }) },
+      quoteLines: {
+        list: vi.fn()
+          .mockRejectedValueOnce(new ServerError('Server error: 503', {}))
+          .mockResolvedValueOnce([{ id: 10 }]),
+      },
+    };
+    const client = withRequestRetry(raw, r);
+    await expect(client.quotes.get(1)).resolves.toEqual({ id: 1 });
+    await expect(client.quoteLines.list({ quoteSectionID: 2 })).resolves.toEqual([{ id: 10 }]);
+    expect(raw.quotes.get).toHaveBeenCalledTimes(1);
+    expect(raw.quoteLines.list).toHaveBeenCalledTimes(2);
+    expect(raw.quoteLines.list).toHaveBeenNthCalledWith(2, { quoteSectionID: 2 });
+    expect(r.waits).toEqual([1000]);
+  });
+
+  it('calls methods with the original resource as this', async () => {
+    const resource = {
+      base: 'x',
+      get(this: { base: string }, id: number) { return Promise.resolve(`${this.base}${id}`); },
+    };
+    const client = withRequestRetry({ quotes: resource });
+    await expect(client.quotes.get(7)).resolves.toBe('x7');
+  });
+
+  it('passes errors that are not retried straight through', async () => {
+    const notFound = new NotFoundError('Resource not found', {});
+    const raw = { quotes: { get: vi.fn().mockRejectedValue(notFound) } };
+    await expect(withRequestRetry(raw, recorder()).quotes.get(1)).rejects.toBe(notFound);
+    expect(raw.quotes.get).toHaveBeenCalledTimes(1);
   });
 });

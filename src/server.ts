@@ -3,7 +3,7 @@ import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprot
 import { getNavigationTools, DOMAINS } from './domains/navigation.js';
 import { getDomainHandler } from './domains/index.js';
 import { getCredentials } from './utils/client.js';
-import { withRateLimitRetry, toolErrorResult } from './utils/rate-limit.js';
+import { runWithRetryBudget, toolErrorResult } from './utils/rate-limit.js';
 import { logger } from './utils/logger.js';
 import type { DomainName } from './utils/types.js';
 import { registerPromptHandlers } from './prompts.js';
@@ -94,7 +94,10 @@ export function createServer(): Server {
       const toolNames = handler.getTools().map(t => t.name);
       if (toolNames.includes(name)) {
         try {
-          return await withRateLimitRetry(() =>
+          // Each vendor request is retried on its own (getClient); the handler is
+          // never re-run, so completed reads are not repeated. All requests in this
+          // call share one retry budget.
+          return await runWithRetryBudget(() =>
             handler.handleCall(name, (args || {}) as Record<string, unknown>, extra));
         } catch (error) {
           logger.error('Tool call failed', { tool: name, error: (error as Error).message });

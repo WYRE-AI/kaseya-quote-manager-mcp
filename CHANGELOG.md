@@ -50,14 +50,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The client is now built with `maxRetries: 0` and the server retries instead, with a bound:
   a 429, a 5xx or a network failure is retried at most twice; a 429 waits for its
   `Retry-After`, and one longer than 10 s is not waited for; 5xx and network failures wait
-  1 s, then 2 s, with up to 25% jitter; each wait is at most 10 s and all waits at most 20 s.
+  1 s, then 2 s, with up to 25% jitter; each wait is at most 10 s and all waits in one tool
+  call at most 20 s. Each vendor request is retried on its own, so a tool that makes several
+  requests (such as `kqm_quote_full`) repeats only the one that failed, never the reads that
+  already completed. The server keeps one client per API key for the life of the process, so
+  that client's 60 requests/minute limiter counts every request made with the key, across tool
+  calls and retries, instead of starting each call with an empty limiter.
   When it gives up on a 429, the tool error says
   `Kaseya Quote Manager rate-limited the request (HTTP 429). Try again in N s.`
   and also returns `structuredContent: { error_type: "rate_limited", retry_after_seconds: N }`,
   with the same N in both, at least 1 (a `Retry-After: 0` reports 1 s).
   This differs from the Datto RMM server, which never retries a 429 because Datto blocks the
   caller's IP after continued requests. Here a bounded retry (at most 2 retries and 20 s of
-  waiting in total) is safe because every KQM tool is read-only, so repeating a call after a
+  waiting in total) is safe because every KQM tool is read-only, so repeating a request after a
   429, a 5xx or a network failure cannot duplicate a write. A future write tool must not
   inherit this retry.
 
