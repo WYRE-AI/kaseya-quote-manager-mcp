@@ -5,6 +5,8 @@ vi.mock('../utils/client.js', () => ({ getClient: vi.fn() }));
 import { getClient } from '../utils/client.js';
 import { salesHandler } from '../domains/sales.js';
 import { htmlToText } from '../domains/quote-full.js';
+import { withRequestRetry } from '../utils/rate-limit.js';
+import { ServerError } from '@wyre-technology/node-kaseya-quote-manager';
 import { createMockClient, type MockClient } from './helpers/mock-client.js';
 
 const QUOTE = { id: 1001, quoteNumber: 'Q-1001', title: 'Annual renewal' };
@@ -119,6 +121,56 @@ describe('kqm_quote_full', () => {
   it('lets a failed vendor call reject instead of reporting it as a lookup miss', async () => {
     client.quotes.get.mockRejectedValue(Object.assign(new Error('Resource not found'), { statusCode: 404 }));
     await expect(salesHandler.handleCall('kqm_quote_full', { id: 5 })).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  describe('when a late line read fails', () => {
+    const waits: number[] = [];
+    const sleep = async (ms: number) => { waits.push(ms); };
+
+    beforeEach(() => {
+      waits.length = 0;
+      // The client that getClient() really returns retries each request on its own.
+      vi.mocked(getClient).mockReturnValue(withRequestRetry(client, { sleep, random: () => 0 }) as any);
+    });
+
+    it('retries only that read and does not repeat the reads that completed', async () => {
+      const lines = client.quoteLines.list.getMockImplementation() as (p: { quoteSectionID: number }) => Promise<unknown[]>;
+      let failed = false;
+      client.quoteLines.list.mockImplementation(async (p: { quoteSectionID: number }) => {
+        // Section 2 is read last (sections are read in lineNumber order: 1, then 2).
+        if (p.quoteSectionID === 2 && !failed) {
+          failed = true;
+          throw new ServerError('Server error: 503', {});
+        }
+        return lines(p);
+      });
+
+      const result = await salesHandler.handleCall('kqm_quote_full', { quoteNumber: 'Q-1001' });
+      expect(JSON.parse(text(result)).lineCount).toBe(2);
+      expect(client.quotes.list).toHaveBeenCalledTimes(1);
+      expect(client.quotes.get).toHaveBeenCalledTimes(1);
+      expect(client.quoteSections.list).toHaveBeenCalledTimes(1);
+      const sectionIds = client.quoteLines.list.mock.calls.map(([p]) => (p as { quoteSectionID: number }).quoteSectionID);
+      expect(sectionIds).toEqual([1, 2, 2]);
+      expect(waits).toEqual([1000]);
+    });
+
+    it('rejects after the bounded retries, still without repeating the completed reads', async () => {
+      const lines = client.quoteLines.list.getMockImplementation() as (p: { quoteSectionID: number }) => Promise<unknown[]>;
+      const fail = new ServerError('Server error: 502', {});
+      client.quoteLines.list.mockImplementation(async (p: { quoteSectionID: number }) => {
+        if (p.quoteSectionID === 2) throw fail;
+        return lines(p);
+      });
+
+      await expect(salesHandler.handleCall('kqm_quote_full', { quoteNumber: 'Q-1001' })).rejects.toBe(fail);
+      expect(client.quotes.list).toHaveBeenCalledTimes(1);
+      expect(client.quotes.get).toHaveBeenCalledTimes(1);
+      expect(client.quoteSections.list).toHaveBeenCalledTimes(1);
+      const sectionIds = client.quoteLines.list.mock.calls.map(([p]) => (p as { quoteSectionID: number }).quoteSectionID);
+      expect(sectionIds).toEqual([1, 2, 2, 2]);
+      expect(waits).toEqual([1000, 2000]);
+    });
   });
 
   it('is listed as a read-only tool', () => {

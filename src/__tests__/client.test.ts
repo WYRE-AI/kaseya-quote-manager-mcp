@@ -85,12 +85,24 @@ describe('getClient', () => {
     expect(client).toBeTruthy();
   });
 
-  it('returns a fresh client per call (no singleton)', () => {
+  it('reuses one client per API key, so its rate limiter counts every request with that key', () => {
     process.env.KASEYA_QUOTE_MANAGER_API_KEY = 'env-key';
     const a = getClient();
     const b = getClient();
-    // Each call produces a distinct instance
-    expect(a).not.toBe(b);
+    expect(a).toBe(b);
+  });
+
+  it('never shares a client between different API keys', () => {
+    process.env.KASEYA_QUOTE_MANAGER_API_KEY = 'env-key';
+    const envClient = getClient();
+    let scopedA: ReturnType<typeof getClient> | undefined;
+    let scopedB: ReturnType<typeof getClient> | undefined;
+    runWithCredentials({ apiKey: 'tenant-A' }, () => { scopedA = getClient(); });
+    runWithCredentials({ apiKey: 'tenant-B' }, () => { scopedB = getClient(); });
+    expect(scopedA).not.toBe(envClient);
+    expect(scopedB).not.toBe(envClient);
+    expect(scopedA).not.toBe(scopedB);
+    runWithCredentials({ apiKey: 'tenant-A' }, () => { expect(getClient()).toBe(scopedA); });
   });
 
   it('uses scoped credentials when inside runWithCredentials', () => {
