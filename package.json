@@ -1,7 +1,7 @@
 {
   "name": "kaseya-quote-manager-mcp",
   "version": "1.0.0",
-  "description": "MCP server for Kaseya Quote Manager (Datto Commerce) — read-only access to quotes, sales orders, purchasing, catalog, and customers",
+  "description": "MCP server for Kaseya Quote Manager (Datto Commerce) \u2014 read-only access to quotes, sales orders, purchasing, catalog, and customers",
   "type": "module",
   "main": "./dist/index.js",
   "bin": {
@@ -51,5 +51,9 @@
   },
   "engines": {
     "node": ">=22.0.0"
+  },
+  "overrides": {
+    "tar@^7.0.0": "^7.5.24",
+    "@vitest/mocker@^5.0.0": "^5.0.3"
   }
 }
