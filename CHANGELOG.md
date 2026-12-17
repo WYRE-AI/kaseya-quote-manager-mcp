@@ -34,6 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+
+- Bump vite to 8.4.3 (via lockfile refresh) to fix CVE-2026-140097 / GHSA-p4f5-76q4-ffq7 in the dev server (WYREAI-2194).
 - HTTP MCP fails closed when `CONDUIT_S2S_SECRET` is empty or a known placeholder
   (CWE-306). `/mcp` requires `X-Gateway-S2S` (`t=<unix seconds>,v1=<hmac-sha256 hex>`).
   `AUTH_MODE=gateway` requires `X-Kaseya-Quote-Manager-Api-Key` on each request and does
